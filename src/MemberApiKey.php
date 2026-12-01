@@ -71,25 +71,33 @@ class MemberApiKey extends DataObject
      */
     public static function findByKey($key)
     {
-        $matches = MemberApiKey::get()->filter(['ApiKey' => $key]);
-        switch ($matches->count()) {
-            case 1:
-                return $matches->first();
+        // Fetch at most two rows so a duplicate is still detected, without the
+        // extra COUNT query the previous implementation issued on every request.
+        $matches = MemberApiKey::get()
+            ->filter(['ApiKey' => $key])
+            ->limit(2)
+            ->toArray();
 
-            case 0:
-                return null;
-
-            default:
-                throw new LogicException("Multiple MemberApiKey records for '$key' - database corrupt!");
+        if (count($matches) > 1) {
+            throw new LogicException("Multiple MemberApiKey records for '$key' - database corrupt!");
         }
+
+        return $matches[0] ?? null;
     }
 
     /**
      * Mark the given key as used.
-     * Keeps usage stats up-to-date
+     * Keeps usage stats up-to-date.
+     *
+     * LastUsed is persisted, so the throttle applies across PHP workers.
      */
     public function markUsed()
     {
+        $lastUsed = $this->LastUsed ? strtotime((string) $this->LastUsed) : false;
+        if ($lastUsed !== false && $lastUsed > time() - 60) {
+            return;
+        }
+
         $this->LastUsed = DBDatetime::now()->Rfc2822();
         $this->TimesUsed++;
         $this->write();
